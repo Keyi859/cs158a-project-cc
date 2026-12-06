@@ -20,7 +20,8 @@ LABELS = {"reno": "Reno", "cubic": "CUBIC", "bbr": "BBR"}
 MSS_BYTES = 1500
 BANDWIDTH_MBPS = 50.0
 
-# d10 is exactly the E1 setup, so E1's five trials are reused for E6.
+# The 10-ms-delay condition is the same as E1's 1-BDP condition, so we reuse
+# those five E1 trials instead of running the same experiment twice.
 CONFIGS = {
     5: (E6_DIR, "e6_d5"),
     10: (DATA / "e1", "e1_b1"),
@@ -30,6 +31,9 @@ CONFIGS = {
 
 
 def read_ping_min(path):
+    # Read the measured minimum RTT from the saved ping summary.  The minimum
+    # is used as the propagation RTT because larger samples include queueing
+    # and VM/timer noise.
     text = path.read_text(errors="ignore")
     match = re.search(r"rtt min/avg/max/mdev = ([\d.]+)/", text)
     if not match:
@@ -38,6 +42,9 @@ def read_ping_min(path):
 
 
 def validation_rtt(delay_ms):
+    # Select the validation RTT corresponding to each E6 delay setting.
+    # E1 did not save a separate ping file, so its RTT is estimated from the
+    # minimum RTT reported by ss in the E1 traces.
     if delay_ms == 10:
         # E1 used the same --delay 10ms setup. The repository's validation
         # record was not collected separately, so use the measured ss floor
@@ -54,6 +61,9 @@ def validation_rtt(delay_ms):
 
 
 def parse_ss(path):
+    # Parse the periodic `ss -tin` snapshots.  Each timestamp may be followed
+    # by more than one TCP record, so we keep the largest matching record for
+    # that timestamp and return time, cwnd, and RTT arrays.
     timestamp_re = re.compile(r"^\s*(\d+\.\d+)\s*$")
     cwnd_re = re.compile(r"\bcwnd:(\d+)")
     acked_re = re.compile(r"\bbytes_acked:(\d+)")
@@ -88,6 +98,8 @@ def parse_ss(path):
 
 
 def throughput(path):
+    # Compute steady-state throughput from iperf3's interval results.  The
+    # first five seconds are skipped to remove slow start from the average.
     data = json.loads(path.read_text())
     rates = [
         interval["sum"]["bits_per_second"]
@@ -99,6 +111,9 @@ def throughput(path):
 
 
 def periods(times, cwnd):
+    # Detect congestion-control sawtooth cycles.  A drop of more than 20%
+    # within three samples is treated as a congestion-loss event; events less
+    # than one second apart are merged to avoid counting the same drop twice.
     drops = []
     for i in range(3, len(cwnd)):
         if times[i] > 5 and cwnd[i] < 0.8 * cwnd[i - 3]:
@@ -108,6 +123,8 @@ def periods(times, cwnd):
 
 
 def probe_rtt(times, cwnd):
+    # BBR does not have the Reno-style sawtooth.  Instead, identify periods in
+    # which cwnd falls to a very small value, which approximates ProbeRTT.
     inside = (cwnd <= 6) & (times > 2)
     starts, durations, begin = [], [], None
     for time, flag in zip(times, inside):
@@ -126,6 +143,9 @@ def trial_path(delay, algorithm, trial, suffix):
 
 
 def collect():
+    # Combine every trial's iperf3 and ss measurements into analysis rows.
+    # Queueing delay is calculated from the 99th-percentile RTT after removing
+    # slow start and the final connection-teardown second.
     rows = []
     rtts = {delay: validation_rtt(delay) for delay in CONFIGS}
     for delay in CONFIGS:
@@ -167,6 +187,9 @@ def mean_sd(values):
 
 
 def summary(rows):
+    # Print and save the per-configuration averages and standard deviations.
+    # BBR reports ProbeRTT periods separately because its sawtooth period is
+    # not meaningful.
     print("\nE6 summary")
     print("==========")
     output = [
@@ -193,6 +216,8 @@ def summary(rows):
 
 
 def plot_period(rows):
+    # Plot measured Reno/CUBIC sawtooth periods and the rough Reno prediction
+    # BDP * (1.5 * RTT_min), using the measured RTT values on the x-axis.
     fig, ax = plt.subplots(figsize=(7, 4.8))
     delays = sorted(CONFIGS)
     x = np.array([r["rtt_min_ms"] for r in rows if r["delay_ms"] == 10 and r["algorithm"] == "reno"])
@@ -219,6 +244,7 @@ def rows_for_delay(rows, delay):
 
 
 def plot_metric(rows, key, ylabel, filename, title):
+    # Generate a common error-bar plot for throughput, utilization, or delay.
     fig, ax = plt.subplots(figsize=(7, 4.8))
     delays = sorted(CONFIGS)
     x = np.array([rows_for_delay(rows, d)[0]["rtt_min_ms"] for d in delays])
@@ -233,6 +259,8 @@ def plot_metric(rows, key, ylabel, filename, title):
 
 
 def plot_cwnd(rows):
+    # Show one Reno cwnd trace at each RTT setting so the longer recovery time
+    # at larger RTT is visible directly.
     fig, axes = plt.subplots(2, 2, figsize=(12, 7), sharey=False)
     for ax, delay in zip(axes.flat, sorted(CONFIGS)):
         candidates = [r for r in rows if r["delay_ms"] == delay and r["algorithm"] == "reno" and r["trial"] == 1]
@@ -245,6 +273,8 @@ def plot_cwnd(rows):
 
 
 def plot_bbr_probe(rows):
+    # Plot BBR's ProbeRTT period to test whether it changes with propagation
+    # RTT.  The dashed line marks the approximate 10-second baseline.
     fig, ax = plt.subplots(figsize=(7, 4.8))
     delays = sorted(CONFIGS)
     x = np.array([rows_for_delay(rows, d)[0]["rtt_min_ms"] for d in delays])
@@ -260,6 +290,8 @@ def plot_bbr_probe(rows):
 
 
 if __name__ == "__main__":
+    # Run the complete E6 pipeline: load data, write the summary, and create
+    # all plots under plots/e6/.
     rows = collect()
     summary(rows)
     plot_period(rows)
