@@ -17,10 +17,20 @@ def read_json_result(path):
     with open(path) as f:
         data = json.load(f)
 
-    result = data["end"]["sum_sent"]
+    # The handout defines steady-state throughput as the mean of the
+    # per-interval rates after the first five seconds, not the whole-run
+    # sum_sent rate.  The first five seconds may include slow start.
+    rates = [
+        interval["sum"]["bits_per_second"]
+        for interval in data.get("intervals", [])
+        if interval["sum"].get("start", interval.get("start", 0)) >= 5
+        and not interval["sum"].get("omitted", interval.get("omitted", False))
+    ]
+    if not rates:
+        raise ValueError(f"no steady-state intervals found in {path}")
 
-    throughput_mbps = result["bits_per_second"] / 1_000_000
-    retransmits = result["retransmits"]
+    throughput_mbps = float(np.mean(rates)) / 1_000_000
+    retransmits = data["end"]["sum_sent"].get("retransmits", 0)
 
     return throughput_mbps, retransmits
 
@@ -70,6 +80,77 @@ def parse_ss_file(path):
     cwnd_values = np.array([c for _, c in samples])
 
     return times, cwnd_values
+
+
+def sawtooth_periods(times, cwnd):
+    """
+    Time between consecutive cwnd back-offs for a loss-based flow.
+
+    A back-off is a fall of more than 20% within 3 samples.  Back-offs
+    closer than 1 s apart are the same event (cwnd falls over several
+    samples), so only the first one is kept.  Slow start (t < 5 s) is
+    ignored.
+    """
+
+    drops = []
+    for i in range(3, len(cwnd)):
+        if times[i] > 5 and cwnd[i] < 0.8 * cwnd[i - 3]:
+            if not drops or times[i] - drops[-1] > 1.0:
+                drops.append(times[i])
+    return np.diff(drops)
+
+
+def probe_rtt_dips(times, cwnd):
+    """
+    Start times and durations of BBR's ProbeRTT dips.
+
+    During ProbeRTT BBR cuts cwnd to about 4 packets, so a sample with
+    cwnd <= 6 (after the first 2 s) is inside a dip.
+    """
+
+    inside = (cwnd <= 6) & (times > 2)
+    starts, durations, begin = [], [], None
+    for t, flag in zip(times, inside):
+        if flag and begin is None:
+            begin = t
+        elif not flag and begin is not None:
+            starts.append(begin)
+            durations.append(t - begin)
+            begin = None
+    return np.array(starts), np.array(durations)
+
+
+def report_cycles():
+    """
+    Print cycle statistics quoted in the README: Reno and CUBIC sawtooth
+    period over all five trials, and BBR ProbeRTT period and duration.
+    """
+
+    print("\nCycle statistics (all trials, t >= 5 s)")
+    print("---------------------------------------")
+
+    for algorithm in ("reno", "cubic"):
+        periods = []
+        for path in sorted(DATA_DIR.glob(f"e1_b1_{algorithm}_t*_ss.txt")):
+            times, cwnd = parse_ss_file(path)
+            periods.extend(sawtooth_periods(times, cwnd))
+        print(
+            f"{algorithm.upper()}: sawtooth period median = "
+            f"{np.median(periods):.2f} s, mean = {np.mean(periods):.2f} s, "
+            f"std = {np.std(periods):.2f} s (n = {len(periods)})"
+        )
+
+    start_gaps, durations = [], []
+    for path in sorted(DATA_DIR.glob("e1_b1_bbr_t*_ss.txt")):
+        times, cwnd = parse_ss_file(path)
+        starts, widths = probe_rtt_dips(times, cwnd)
+        start_gaps.extend(np.diff(starts))
+        durations.extend(widths)
+    print(
+        f"BBR: ProbeRTT every {np.median(start_gaps):.2f} s, "
+        f"lasting {np.median(durations):.2f} s "
+        f"({100 * np.median(durations) / np.median(start_gaps):.1f}% of the time)"
+    )
 
 
 def analyze_throughput():
@@ -146,6 +227,7 @@ def plot_cwnd():
 if __name__ == "__main__":
     analyze_throughput()
     plot_cwnd()
+    report_cycles()
 
     print("\nPlots created in:")
     print("plots/e1/")

@@ -1,3 +1,4 @@
+import argparse
 import json
 import re
 from pathlib import Path
@@ -36,7 +37,17 @@ CONFIGS = [
 
 # Network constants from the experiment setup.
 BOTTLENECK_MBPS = 50
-RTT_MIN_MS = 20
+
+# Steady-state window used for every RTT statistic: skip slow start at the
+# start of the run, and skip the last second, where the connection is being
+# torn down and the sampler records unrepresentative RTT values.
+STEADY_START_S = 5.0
+TEARDOWN_TRIM_S = 1.0
+
+# "Peak" queueing delay is the 99th percentile of the RTT samples, not the
+# single largest sample.  One stray sample (a late timer, an ACK burst) can
+# be 5x larger than everything else and would dominate the maximum.
+PEAK_PERCENTILE = 99
 
 
 def json_path(prefix, algorithm, trial):
@@ -86,13 +97,18 @@ def read_throughput(path):
     with open(path) as f:
         data = json.load(f)
 
-    # The final sender summary contains bits_per_second.
-    result = data["end"]["sum_sent"]
-
-    # Convert bits per second to megabits per second.
-    throughput_mbps = result["bits_per_second"] / 1_000_000
-
-    return throughput_mbps
+    # The handout defines steady-state throughput as the mean of the
+    # per-interval rates after the first five seconds.  Do not use the
+    # whole-run sum_sent rate because that includes slow start.
+    rates = [
+        interval["sum"]["bits_per_second"]
+        for interval in data.get("intervals", [])
+        if interval["sum"].get("start", interval.get("start", 0)) >= 5
+        and not interval["sum"].get("omitted", interval.get("omitted", False))
+    ]
+    if not rates:
+        raise ValueError(f"no steady-state intervals found in {path}")
+    return float(np.mean(rates)) / 1_000_000
 
 
 def parse_ss_file(path):
@@ -207,26 +223,25 @@ def parse_ss_file(path):
     return times, rtts, cwnds
 
 
+def steady_state_mask(times):
+    """
+    Boolean mask of the samples inside the steady-state window.
+
+    Drops the first 5 s (slow start) and the last second (connection
+    teardown).  Falls back to all samples if the file is too short.
+    """
+
+    mask = (times >= STEADY_START_S) & (times <= times[-1] - TEARDOWN_TRIM_S)
+    return mask if np.any(mask) else np.ones_like(times, dtype=bool)
+
+
 def steady_state_mean(values, times):
-    """
-    Compute the average after the first 5 seconds.
+    """Average of `values` over the steady-state window."""
 
-    The first 5 seconds may include TCP slow start,
-    so E2 uses the steady-state portion of the experiment.
-    """
-
-    # Ignore samples before 5 seconds.
-    steady_state = times >= 5
-
-    # Use the filtered samples if they exist.
-    if np.any(steady_state):
-        return np.mean(values[steady_state])
-
-    # Otherwise, use all samples as a fallback.
-    return np.mean(values)
+    return np.mean(values[steady_state_mask(times)])
 
 
-def collect_results():
+def collect_results(rtt_min_ms):
     """
     Read every JSON and sampler file.
 
@@ -245,6 +260,8 @@ def collect_results():
             throughputs = []
             rtts = []
             queue_delays = []
+            peak_queue_delays = []
+            max_queue_delays = []
 
             # Each configuration has five trials.
             for trial in range(1, 6):
@@ -259,29 +276,36 @@ def collect_results():
                 # Read RTT values from the sampler file.
                 times, sample_rtts, _ = parse_ss_file(ss_file)
 
-                # Calculate the average steady-state RTT.
+                # Calculate the average and maximum steady-state RTT.
                 mean_rtt = steady_state_mean(
                     sample_rtts,
                     times
                 )
+                steady_rtts = sample_rtts[steady_state_mask(times)]
+                peak_rtt = np.percentile(steady_rtts, PEAK_PERCENTILE)
+                max_rtt = np.max(steady_rtts)
 
                 # Queueing delay = measured RTT - minimum RTT.
                 #
-                # If the result is slightly negative because of
-                # measurement noise, use zero instead.
-                mean_queueing_delay = max(
-                    0,
-                    mean_rtt - RTT_MIN_MS
-                )
+                # Keep the raw value.  Clamping with max(0, ...) would hide
+                # a mismatch between the ping validation and ss samples.
+                mean_queueing_delay = mean_rtt - rtt_min_ms
+                peak_queueing_delay = peak_rtt - rtt_min_ms
+                max_queueing_delay = max_rtt - rtt_min_ms
 
                 rtts.append(mean_rtt)
                 queue_delays.append(mean_queueing_delay)
+                peak_queue_delays.append(peak_queueing_delay)
+                max_queue_delays.append(max_queueing_delay)
 
             # Store all five trial values.
             results[buffer_label][algorithm] = {
                 "throughput": np.array(throughputs),
                 "rtt": np.array(rtts),
                 "queue_delay": np.array(queue_delays),
+                "peak_queue_delay": np.array(peak_queue_delays),
+                "max_queue_delay": np.array(max_queue_delays),
+                "predicted_peak_queue_delay": float(buffer_label) * rtt_min_ms,
             }
 
     return results
@@ -322,6 +346,10 @@ def print_results(results):
                 data["queue_delay"],
                 ddof=1
             )
+            peak_queue_mean = np.mean(data["peak_queue_delay"])
+            peak_queue_std = np.std(data["peak_queue_delay"], ddof=1)
+            max_queue_mean = np.mean(data["max_queue_delay"])
+            predicted_peak = data["predicted_peak_queue_delay"]
 
             # Link utilization is throughput divided by capacity.
             utilization = (
@@ -339,6 +367,10 @@ def print_results(results):
                 f"queueing delay = "
                 f"{queue_mean:.2f} +/- "
                 f"{queue_std:.2f} ms, "
+                f"p99 queueing delay = "
+                f"{peak_queue_mean:.2f} +/- {peak_queue_std:.2f} ms, "
+                f"single-sample max = {max_queue_mean:.2f} ms, "
+                f"predicted peak B/C = {predicted_peak:.2f} ms, "
                 f"utilization = "
                 f"{utilization:.2f}%"
             )
@@ -403,7 +435,7 @@ def plot_throughput(results):
     plt.close()
 
 
-def plot_queueing_delay(results):
+def plot_queueing_delay(results, rtt_min_ms):
     """
     Create a line chart showing queueing delay
     as the buffer size changes.
@@ -433,6 +465,12 @@ def plot_queueing_delay(results):
             label=algorithm.upper()
         )
 
+    predicted = [float(buffer_label) * rtt_min_ms for buffer_label in buffers]
+    plt.plot(
+        range(3), predicted, "k--", linewidth=1.5,
+        label="Predicted peak B/C"
+    )
+
     plt.xticks(
         range(3),
         ["0.1 BDP", "1 BDP", "4 BDP"]
@@ -450,6 +488,40 @@ def plot_queueing_delay(results):
         dpi=200
     )
 
+    plt.close()
+
+
+def plot_peak_queueing_delay(results, rtt_min_ms):
+    """Compare observed p99 queueing delay with the B/C prediction."""
+    buffers = ["0.1", "1", "4"]
+    x = np.arange(len(buffers))
+    width = 0.25
+    plt.figure(figsize=(9, 5))
+
+    for index, algorithm in enumerate(ALGORITHMS):
+        means = [
+            np.mean(results[b][algorithm]["peak_queue_delay"])
+            for b in buffers
+        ]
+        stds = [
+            np.std(results[b][algorithm]["peak_queue_delay"], ddof=1)
+            for b in buffers
+        ]
+        plt.bar(
+            x + (index - 1) * width, means, width, yerr=stds,
+            capsize=4, label=algorithm.upper()
+        )
+
+    predicted = [float(b) * rtt_min_ms for b in buffers]
+    plt.plot(x, predicted, "k--", marker="o", label="Predicted B/C")
+    plt.xticks(x, ["0.1 BDP", "1 BDP", "4 BDP"])
+    plt.xlabel("Buffer size")
+    plt.ylabel("Peak (p99) queueing delay (ms)")
+    plt.title("E2: Observed p99 queueing delay vs. B/C prediction")
+    plt.legend()
+    plt.grid(axis="y", alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(PLOT_DIR / "peak_queueing_delay_vs_prediction.png", dpi=200)
     plt.close()
 
 
@@ -517,16 +589,24 @@ def plot_utilization(results):
 # It runs all analysis steps in order.
 if __name__ == "__main__":
 
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--rtt-min-ms", type=float, required=True,
+        help="RTT_min measured by the empty-queue ping validation"
+    )
+    args = parser.parse_args()
+
     # Read all raw E2 data.
-    results = collect_results()
+    results = collect_results(args.rtt_min_ms)
 
     # Print means, standard deviations, RTT,
     # queueing delay, and utilization.
     print_results(results)
 
-    # Generate all three plots.
+    # Generate all four plots.
     plot_throughput(results)
-    plot_queueing_delay(results)
+    plot_queueing_delay(results, args.rtt_min_ms)
+    plot_peak_queueing_delay(results, args.rtt_min_ms)
     plot_utilization(results)
 
     print("\nPlots created in plots/e2/")
