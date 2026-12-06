@@ -9,6 +9,10 @@ TCP Congestion Control Study: Reno vs CUBIC vs BBR
 - Create the required E1 and E2 plots
 - Analyze and explain the E1 and E2 results
 - Write the E1 and E2 sections of this README
+- Set up the project folder and GitHub repository
+- Decide the experimental setup for E6
+- Complete Experiment E6
+- Combine the code, data, plots, and README
 
 ### Alisha Pol
 
@@ -19,10 +23,6 @@ TCP Congestion Control Study: Reno vs CUBIC vs BBR
 
 ### Joint Responsibilities
 
-- Set up the project folder and GitHub repository
-- Decide the experimental setup for E6
-- Complete Experiment E6
-- Combine the code, data, plots, and README
 - Test the complete project and review it before submission
 
 ## E1. Single Flow: cwnd(t)
