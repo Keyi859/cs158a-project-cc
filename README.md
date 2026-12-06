@@ -112,3 +112,53 @@ Increasing the buffer to 1 BDP raised utilization to about 93–96% for all algo
 BBR's shallow-buffer result also has a cost. At 0.1 BDP it averaged about 9,123 retransmissions, while Reno and CUBIC averaged about 121 and 163. At 4 BDP, BBR averaged zero retransmissions. BBR's high shallow-buffer utilization is therefore achieved by sending more than the tiny queue can absorb and tolerating the resulting loss, not for free. This is a consequence of BBR not treating loss as a congestion signal, and it foreshadows E4, where BBR competes against loss-based flows.
 
 Overall, E2 demonstrates the trade-off between utilization and delay. A larger buffer can help loss-based algorithms maintain high utilization, but an excessively large buffer creates significant queueing delay. BBR provides a better delay-throughput trade-off at 1 and 4 BDP, at the price of heavy retransmissions when the buffer is very shallow.
+
+## E6. Effect of Propagation RTT on Congestion-Control Dynamics
+
+### Question and hypothesis
+
+At fixed capacity `C = 50 Mbps` and buffer size `B = 1 BDP`, how does increasing the propagation RTT change the recovery dynamics of Reno, CUBIC, and BBR? Our main hypothesis was that Reno's sawtooth period grows approximately as `BDP × RTT`: increasing RTT increases both the number of packets in the BDP and the time required to add them back one packet per RTT. Therefore, Reno's recovery time should increase rapidly, approximately quadratically in `RTT_min`. CUBIC should be less directly tied to RTT because its window growth is based mainly on elapsed time. BBR should not show a Reno-style sawtooth; its ProbeRTT cycle should remain roughly independent of propagation RTT.
+
+### Experimental setup
+
+We kept the bottleneck at 50 Mbps and used a 1-BDP buffer. We varied the configured one-way `netem` delay over 5, 10, 20, and 40 ms, giving measured minimum RTTs of approximately 10.029, 20.1, 40.078, and 80.021 ms. The 10-ms-delay condition reuses the five 1-BDP E1 trials. For the other three delays, Reno, CUBIC, and BBR each used five trials. Reno at 40-ms one-way delay ran for 120 seconds because a 60-second run contains too few sawtooth cycles; the other trials ran for 60 seconds. Throughput and RTT statistics exclude the first 5 seconds and the final 1 second. Sawtooth events were detected as cwnd drops of more than 20% separated by at least 1 second.
+
+The validation ping files and queue configuration are in `data/validation/`. The minimum RTTs were taken from the ping results rather than from the configured delay. The first ping at the 20-ms and 40-ms settings was a transient queueing outlier, but the minimum and subsequent steady-state pings were approximately 40.1 and 80.0 ms, respectively.
+
+To reproduce the analysis and plots:
+
+```bash
+python3 analyze_e6.py
+```
+
+### Sawtooth period
+
+![Reno and CUBIC sawtooth period versus RTT](plots/e6/sawtooth_period_vs_rtt.png)
+
+Reno's measured median sawtooth period increased from 1.33 s at about 10 ms RTT to 2.60 s at 20 ms, 9.75 s at 40 ms, and 38.09 s at 80 ms. This is consistent with the predicted rapid growth: the approximate period is `BDP × average RTT`, and both factors increase with RTT. The 80-ms result has only a small number of cycles even with the longer Reno run, so it should be interpreted as evidence of the trend rather than as a precise estimate.
+
+CUBIC measured 1.69, 3.44, and 6.81 s at approximately 10, 20, and 40 ms RTT. At approximately 80 ms RTT, four of five CUBIC trials did not contain enough detected drops for a reliable period estimate. Thus, the data support a weaker RTT dependence than Reno over the lower RTT settings, but do not justify a strong conclusion for the highest setting. In particular, the CUBIC result is not a clean test of the pure `W(t) = C(t-K)^3 + W_max` formula because Linux CUBIC can also enter its TCP-friendly region and because the run length limits the number of observable cycles.
+
+![Reno cwnd at different RTTs](plots/e6/reno_cwnd_by_rtt.png)
+
+### Throughput, utilization, and queueing delay
+
+![Throughput versus RTT](plots/e6/throughput_vs_rtt.png)
+
+![Utilization versus RTT](plots/e6/utilization_vs_rtt.png)
+
+Throughput stayed close to the 50-Mbps bottleneck for Reno and CUBIC: approximately 47.55–47.82 Mbps, or 95.1–95.6% utilization, across the RTT settings. BBR was slightly lower at 46.48–46.92 Mbps, or 93.0–93.8% utilization. Thus, with a 1-BDP buffer, changing propagation RTT affected the recovery time much more than the long-run link utilization.
+
+![p99 queueing delay versus RTT](plots/e6/queueing_delay_vs_rtt.png)
+
+For Reno and CUBIC, p99 queueing delay tracked the prediction `B/C = RTT_min`: it was about 9.9 ms at 10 ms RTT, 20 ms at 20 ms RTT, 40 ms at 40 ms RTT, and 80–81 ms at 80 ms RTT. BBR stayed below this line because it did not fill the buffer: its p99 queueing delay ranged from 5.7 to 21.7 ms. This reproduces the E2 observation that BBR can maintain high utilization without creating the same standing queue as loss-based algorithms.
+
+### BBR ProbeRTT behavior
+
+![BBR ProbeRTT period versus RTT](plots/e6/bbr_probe_rtt_period_vs_rtt.png)
+
+BBR did not produce a Reno-style sawtooth in the cwnd detector. Its measured ProbeRTT period was approximately 10.2, 10.3, 10.4, and 11.7 s as RTT increased. The small increase at the highest RTT is within the variation of the finite traces; overall, the period is much less sensitive to RTT than Reno's recovery cycle. This supports the hypothesis that BBR's periodic behavior is controlled primarily by its ProbeRTT mechanism rather than by the propagation RTT.
+
+### E6 conclusion
+
+The experiment supports the main claim: increasing RTT makes Reno's loss-recovery sawtooth much slower, while utilization remains near the bottleneck rate when the buffer is 1 BDP. CUBIC also changes with RTT, but its lower-RTT periods grow less sharply and its 80-ms runs do not provide enough cycles for a reliable estimate. BBR avoids the loss-based sawtooth and maintains an approximately 10–12-second ProbeRTT cycle. The full per-trial summary is in `e6_summary.md`.
