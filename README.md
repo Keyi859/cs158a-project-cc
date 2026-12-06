@@ -1,6 +1,30 @@
 # cs158a-project-cc
 TCP Congestion Control Study: Reno vs CUBIC vs BBR
 
+## Project Responsibilities
+
+### Keyi Tan
+
+- Run Experiments E1 and E2
+- Create the required E1 and E2 plots
+- Analyze and explain the E1 and E2 results
+- Write the E1 and E2 sections of this README
+
+### Alisha Pol
+
+- Complete the TODOs in `dumbbell.py`
+- Set up and test the Mininet environment
+- Run the validation experiments
+- Complete Experiments E3, E4, and E5
+
+### Joint Responsibilities
+
+- Set up the project folder and GitHub repository
+- Decide the experimental setup for E6
+- Complete Experiment E6
+- Combine the code, data, plots, and README
+- Test the complete project and review it before submission
+
 ## E1. Single Flow: cwnd(t)
 
 For E1, we ran one TCP flow at a time using Reno, CUBIC, and BBR. Each algorithm was tested with five trials using a 50 Mbps bottleneck, a measured minimum RTT of 20.1 ms, and a buffer size of 1 BDP (83 packets). The raw data was collected from the `iperf3` JSON logs and the TCP state samples from `ss`.
