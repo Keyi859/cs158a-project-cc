@@ -21,10 +21,6 @@ TCP Congestion Control Study: Reno vs CUBIC vs BBR
 - Run the validation experiments
 - Complete Experiments E3, E4, and E5
 
-### Joint Responsibilities
-
-- Test the complete project and review it before submission
-
 ## E1. Single Flow: cwnd(t)
 
 For E1, we ran one TCP flow at a time using Reno, CUBIC, and BBR. Each algorithm was tested with five trials using a 50 Mbps bottleneck, a measured minimum RTT of 20.1 ms, and a buffer size of 1 BDP (83 packets). The raw data was collected from the `iperf3` JSON logs and the TCP state samples from `ss`.
@@ -157,7 +153,9 @@ Default configurations (all at C = 50 Mbps, snd0 one-way delay 10 ms):
 
 Each configuration also saves `*_ping_snd*.txt` and `*_tc_qdisc.txt` next to its data. Finished trials are skipped, so an interrupted run can be restarted with the same command.
 
-The raw `*_ss.txt` logs for E3–E5 are kept locally because they are too large for GitHub. The analysis scripts read them (for RTT and MSS), so the committed tables (`plots/e3/e3.md`, `plots/e4/e4.md`, `plots/e5/e5.md`) and plots are the outputs of the full local data set. A fresh clone can reproduce the throughput numbers from the `iperf3` JSON files but not the RTT columns.
+The raw `*_ss.txt` logs for E3–E5 are kept locally because they are too large for GitHub. The analysis scripts read them for RTT, MSS, and retransmission statistics. The committed tables (`plots/e3/e3.md`, `plots/e4/e4.md`, and `plots/e5/e5.md`) and plots were generated from the complete local dataset. A fresh clone can reproduce the throughput numbers from the committed `iperf3` JSON files, but it cannot reproduce the full E3–E5 analysis or the RTT/MSS columns unless the local raw `*_ss.txt` logs are also available.
+
+Therefore, run the three analysis commands above from the original experiment directory containing the raw E3–E5 `*_ss.txt` files. The GitHub repository contains the final JSON data, analysis tables, plots, and code, while the large raw sampler logs are retained locally.
 
 The RTT_min values used below (20 ms for snd0, and 40 or 80 ms for snd1 in E3) are the configured values, which the E1 validation ping confirmed (20.1 ms). The empty-queue pings saved for E3–E5 show higher and more variable RTTs (minimums of 22–31 ms for snd0), so those pings probably did not run on a fully idle path. The steady-state `ss` RTTs agree with the configured values: for example, a single BBR flow, which keeps almost no queue, averaged 22.6–23.7 ms in E5.
 
