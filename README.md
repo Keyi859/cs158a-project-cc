@@ -137,6 +137,38 @@ BBR's shallow-buffer result also has a cost. At 0.1 BDP it averaged about 9,123 
 
 Overall, E2 demonstrates the trade-off between utilization and delay. A larger buffer can help loss-based algorithms maintain high utilization, but an excessively large buffer creates significant queueing delay. BBR provides a better delay-throughput trade-off at 1 and 4 BDP, at the price of heavy retransmissions when the buffer is very shallow.
 
+## Running E3–E5
+
+`run_experiments.py` builds the dumbbell from `dumbbell.py` for each configuration, measures RTT_min with an empty-queue ping, and runs `iperf3` (0.5 s intervals, JSON) together with the same `ss` sampler used for E1/E2. Run it on the Mininet VM:
+
+```bash
+sudo python3 run_experiments.py --dry-run   # print the plan and time estimate
+sudo python3 run_experiments.py             # all of E3, E4, E5 (5 trials, 60 s each)
+python3 analyze_e3.py && python3 analyze_e4.py && python3 analyze_e5.py
+```
+
+Default configurations (all at C = 50 Mbps, snd0 one-way delay 10 ms):
+
+| Experiment | Flows | Varied parameter | Output |
+|---|---|---|---|
+| E3 | snd0 and snd1, same algorithm (Reno, CUBIC, BBR) | snd1 one-way delay `--delay1` 20, 40 ms; B = 1 BDP | `data/e3/e3_d{delay1}_{algo}_t{t}_snd{0,1}.*` |
+| E4 | snd0 = BBR, snd1 = CUBIC, same RTT | `--buf` 0.1, 1, 4 BDP | `data/e4/e4_b{buf}_{algo}_t{t}_snd{0,1}.*` |
+| E5 | snd0 only (Reno, CUBIC, BBR) | `--loss` 0.01, 0.1, 1 % on s1→s2; B = 1 BDP | `data/e5/e5_l{loss}_{algo}_t{t}.*` |
+
+Each configuration also saves `*_ping_snd*.txt` and `*_tc_qdisc.txt` next to its data. Finished trials are skipped, so an interrupted run can be restarted with the same command.
+
+## E3. Two Flows with Different RTTs
+
+_TODO (Alisha): results pending. Insert `plots/e3/e3_ratio.png`, `e3_throughput.png`, `e3_jain_time.png` and the table from `plots/e3/e3.md`, then compare x0/x1 with RTT1/RTT0 and (RTT1/RTT0)²._
+
+## E4. BBR vs CUBIC
+
+_TODO (Alisha): results pending. Insert `plots/e4/e4_share.png`, `e4_jain.png`, `e4_jain_time.png` and the table from `plots/e4/e4.md`, then explain how the BBR share changes with buffer size._
+
+## E5. Random Loss
+
+_TODO (Alisha): results pending. Insert `plots/e5/e5_throughput_vs_loss.png` and the table from `plots/e5/e5.md`, then compare Reno with the Mathis prediction and explain why BBR is less sensitive to random loss._
+
 ## E6. Effect of Propagation RTT on Congestion-Control Dynamics
 
 ### Question and hypothesis
