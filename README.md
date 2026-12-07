@@ -45,18 +45,39 @@ python3 analyze_validation.py
 | Ping RTT, replies 2–10 | Minimum 25.00 ms, average 36.96 ms, maximum 61.40 ms, standard deviation 13.49 ms |
 | First ping reply | 55.70 ms, likely affected by ARP address resolution |
 | CUBIC receiver throughput | 46.9 Mbps |
+| Lowest `ss` RTT over all 45 E1/E2 trials (not part of the validation run) | 20.02 ms |
 
-The `tc` configuration and throughput are consistent with the intended 50 Mbps
-and 1-BDP setup. The large ping variation is attributed to scheduling and
-timer jitter in the virtual machine, so this validation run is not treated as
-a precise propagation-RTT measurement. The E1/E2 queueing-delay predictions
-use the approximately 20.1 ms configured/steady-state baseline used by those
-experiments rather than the noisy ping average. The first ping is reported
-separately because it can include ARP resolution.
+**Buffer and throughput.** The `tc` output confirms the intended buffer: an HTB
+rate limiter with a netem limit of 83 packets, which is 1 BDP at a 20 ms
+RTT_min. The CUBIC receiver rate of 46.9 Mbps is slightly below the 47–48 Mbps
+the handout expects (the header-overhead ceiling computed by
+`analyze_validation.py` is 47.8 Mbps). This is a 30 s average that includes the
+ramp-up out of slow start, and the run also suffered from the VM timing noise
+described below. After discarding the first 5 s, the steady-state CUBIC rate in
+E1 is 47.8 Mbps, at the ceiling.
+
+**Ping.** The ping result is not clean. Replies 2–10 ranged from 25.0 to 61.4 ms
+instead of staying at about RTT_min, which the handout identifies as a symptom
+of late VM timers. This run therefore cannot serve as the RTT_min measurement
+for the 10 ms setting, and we did not repeat it. The first reply (55.7 ms) is
+also larger because it waits for ARP resolution.
+
+**Where RTT_min comes from instead.** E1 and E2 use RTT_min = 20.1 ms. This is
+not a ping measurement. It is based on the lowest `ss` RTT over all 45 E1/E2
+trials, which is 20.02 ms, and 20.1 ms is 0.08 ms above it, so the choice
+changes the p99 queueing delays in E2 by less than 0.1 ms. Two observations
+suggest that the E1/E2 runs themselves did not suffer from the timer problem
+seen in this ping: the lowest `ss` RTT is the same 20.02 ms in every E1/E2
+buffer setting, and the p99 queueing delay of Reno and CUBIC matches the `B/C`
+prediction to within about 1 ms (see E2). The validation pings for the E6
+settings (5, 20, and 40 ms one-way delay) were clean: replies after the first
+stayed within 0.1 ms of 10.0, 40.1, and 80.0 ms, which shows that the VM could
+produce stable delays on those runs. The weakness that remains is that the E1/E2
+configuration has no clean ping of its own.
 
 ## E1. Single Flow: cwnd(t)
 
-For E1, we ran one TCP flow at a time using Reno, CUBIC, and BBR. Each algorithm was tested with five trials using a 50 Mbps bottleneck, an approximately 20.1 ms configured/steady-state RTT baseline, and a buffer size of 1 BDP (83 packets). The raw data was collected from the `iperf3` JSON logs and the TCP state samples from `ss`.
+For E1, we ran one TCP flow at a time using Reno, CUBIC, and BBR. Each algorithm was tested with five trials using a 50 Mbps bottleneck, an RTT_min of 20.1 ms (see Validation for how this value was obtained), and a buffer size of 1 BDP (83 packets). The raw data was collected from the `iperf3` JSON logs and the TCP state samples from `ss`.
 
 To regenerate the E1 plots and statistics from the repository root:
 
@@ -64,7 +85,7 @@ To regenerate the E1 plots and statistics from the repository root:
 python3 analyze_e1.py
 ```
 
-For throughput, we discard the first 5 seconds and average the remaining per-interval `iperf3` rates, as required by the handout. The sampler keeps the recorded timestamps; samples arrive about every 20 ms rather than exactly every 10 ms, which is still far finer than the shortest cwnd cycle we observe (about 2.6 s). The separate validation run found a minimum ping RTT of 25.0 ms with substantial VM jitter, so the approximately 20.1 ms value used in E1 is treated as the configured/steady-state baseline rather than as a precise ping average.
+For throughput, we discard the first 5 seconds and average the remaining per-interval `iperf3` rates, as required by the handout. The sampler keeps the recorded timestamps; samples arrive about every 20 ms rather than exactly every 10 ms, which is still far finer than the shortest cwnd cycle we observe (about 2.6 s). The separate validation ping was noisy (minimum 25.0 ms, see Validation), so the RTT_min used in E1 comes from the lowest `ss` RTT (20.02 ms; 20.1 ms is used in the analysis) rather than from that ping.
 
 ### Congestion Window Behavior
 
@@ -94,9 +115,9 @@ The throughput differences are small because all three algorithms keep the bottl
 
 ## E2. Varying the Buffer Size
 
-For E2, we tested buffer sizes of 0.1 BDP, 1 BDP, and 4 BDP (8, 83, and 333 packets). We used a 50 Mbps bottleneck and the approximately 20.1 ms configured/steady-state RTT baseline. Reno, CUBIC, and BBR were tested with five trials for each buffer size. The five trials from E1 were reused for the 1 BDP configuration.
+For E2, we tested buffer sizes of 0.1 BDP, 1 BDP, and 4 BDP (8, 83, and 333 packets). We used a 50 Mbps bottleneck and an RTT_min of 20.1 ms (see Validation). Reno, CUBIC, and BBR were tested with five trials for each buffer size. The five trials from E1 were reused for the 1 BDP configuration.
 
-To regenerate the E2 plots, pass the RTT measured by the validation ping (not a guessed value):
+To regenerate the E2 plots, pass RTT_min (the Validation section explains where 20.1 ms comes from):
 
 ```bash
 python3 analyze_e2.py --rtt-min-ms 20.1
@@ -190,7 +211,7 @@ The raw `*_ss.txt` logs for E3–E5 are kept locally because they are too large 
 
 Therefore, run the three analysis commands above from the original experiment directory containing the raw E3–E5 `*_ss.txt` files. The GitHub repository contains the final JSON data, analysis tables, plots, and code, while the large raw sampler logs are retained locally.
 
-The RTT_min values used below (20 ms for snd0, and 40 or 80 ms for snd1 in E3) are the configured values, which the E1 validation ping confirmed (20.1 ms). The empty-queue pings saved for E3–E5 show higher and more variable RTTs (minimums of 22–31 ms for snd0), so those pings probably did not run on a fully idle path. The steady-state `ss` RTTs agree with the configured values: for example, a single BBR flow, which keeps almost no queue, averaged 22.6–23.7 ms in E5.
+The RTT_min values used below (20 ms for snd0, and 40 or 80 ms for snd1 in E3) are the configured values. They agree with the lowest `ss` RTT in E1/E2 (20.02 ms); the 10 ms validation ping was too noisy to confirm them (see Validation). The empty-queue pings saved for E3–E5 show higher and more variable RTTs (minimums of 22–31 ms for snd0), so those pings probably did not run on a fully idle path. The steady-state `ss` RTTs agree with the configured values: for example, a single BBR flow, which keeps almost no queue, averaged 22.6–23.7 ms in E5.
 
 ## E3. Two Flows with Different RTTs
 
@@ -311,14 +332,7 @@ We kept the bottleneck at 50 Mbps and used a 1-BDP buffer. We varied the configu
 
 Throughput and RTT statistics exclude the first 5 seconds and the final 1 second. A sawtooth event is a cwnd drop of more than 20% within three samples. One loss event spans several samples, so events closer than `10 × RTT_min` (0.1, 0.2, 0.4, and 0.8 s) are merged, and the last second of each trial is ignored because the kernel resets cwnd when the flow ends. The merge gap has to scale with the RTT: at `RTT_min = 10 ms` the period is only about 0.65 s, so a fixed gap of 1 s would swallow every second cycle and report twice the true period.
 
-The validation ping files and queue configuration are in `data/validation/`. The
-E6 RTT values are taken from the configured/steady-state measurements used by
-the experiment and from the `ss` traces. The separate 10 ms validation ping
-showed substantial virtual-machine jitter, so it is included as validation
-evidence but is not treated as a precise propagation-RTT estimate. The first
-ping reply can also be larger because of ARP resolution. The `tc` output
-confirms that the buffer scales with the BDP (for example `limit 166` at the
-40-ms RTT setting).
+The validation ping files and queue configuration are in `data/validation/`. For the 5, 20, and 40 ms delay settings, RTT_min is the minimum of the saved validation ping (10.029, 40.078, and 80.021 ms); the replies after the first stayed within 0.1 ms of that minimum, so these pings are clean. The 10 ms setting reuses E1, which has no clean ping (see Validation), so its RTT_min (20.023 ms) is the lowest `ss` RTT in the E1 files. The first reply of each ping is larger (for example 81.7 ms at the 40-ms RTT setting) because it also waits for ARP resolution. The `tc` output confirms that the buffer scales with the BDP (for example `limit 166` at the 40-ms RTT setting).
 
 To reproduce the analysis and plots:
 
