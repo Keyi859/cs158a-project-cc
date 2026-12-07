@@ -4,7 +4,7 @@
 # file, and the Mathis prediction x = (MSS/RTT) * sqrt(3/(2p)) using each
 # trial's own RTT, capped at C.
 # makes plots/e5/e5_throughput_vs_loss.png and e5.md
-# run: python3 analysis/analyze_e5.py  (add --bw if C isn't 50)
+# run: python3 analyze_e5.py  (add --bw if C isn't 50)
 
 import argparse
 import glob
