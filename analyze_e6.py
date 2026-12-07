@@ -30,6 +30,24 @@ CONFIGS = {
 }
 
 
+# Trials whose ss sampler shows the VM was suspended during the run: the
+# timestamps jump by 15-436 s although iperf3 reports a 60 s flow, so the
+# cwnd/RTT trace (and probably the flow itself) is not a clean measurement.
+# They are excluded from every statistic instead of being re-run.
+# Key: (one-way delay in ms, algorithm, trial) -> size of the timestamp jump.
+EXCLUDED_TRIALS = {
+    (5, "bbr", 3): "435.6 s timestamp jump at t = 40 s",
+    (20, "bbr", 1): "58.1 s timestamp jump at t = 16 s",
+    (20, "cubic", 3): "15.3 s timestamp jump at t = 59 s",
+    (20, "cubic", 5): "86.6 s timestamp jump at t = 38 s",
+}
+
+# Trial drawn in the example cwnd figure.  Trial 1 of Reno at 40 ms RTT is
+# an outlier (12 cwnd back-offs vs 5-6 in the other trials, 46.3 vs 47.9 Mbps),
+# so a typical trial is shown instead.
+EXAMPLE_TRIAL = 2
+
+
 def read_ping_min(path):
     # Read the measured minimum RTT from the saved ping summary.  The minimum
     # is used as the propagation RTT because larger samples include queueing
@@ -110,14 +128,21 @@ def throughput(path):
     return float(np.mean(rates)) / 1e6
 
 
-def periods(times, cwnd):
+def periods(times, cwnd, rtt_min_ms):
     # Detect congestion-control sawtooth cycles.  A drop of more than 20%
-    # within three samples is treated as a congestion-loss event; events less
-    # than one second apart are merged to avoid counting the same drop twice.
+    # within three samples is treated as a congestion-loss event.  One loss
+    # event spans several samples, so events closer than ten RTT_min are
+    # merged into one.  The merge gap must scale with RTT: at RTT_min = 10 ms
+    # the true period is only ~0.65 s, so a fixed 1 s gap would swallow every
+    # second cycle and double the reported period.
+    min_gap_s = 10 * rtt_min_ms / 1000
+    # The last second is excluded like in every other statistic: when the
+    # flow ends the kernel resets cwnd, which would look like a loss event.
+    end_s = times[-1] - 1.0
     drops = []
     for i in range(3, len(cwnd)):
-        if times[i] > 5 and cwnd[i] < 0.8 * cwnd[i - 3]:
-            if not drops or times[i] - drops[-1] > 1.0:
+        if 5 < times[i] <= end_s and cwnd[i] < 0.8 * cwnd[i - 3]:
+            if not drops or times[i] - drops[-1] > min_gap_s:
                 drops.append(times[i])
     return np.diff(drops)
 
@@ -151,6 +176,8 @@ def collect():
     for delay in CONFIGS:
         for algorithm in ALGORITHMS:
             for trial in range(1, 6):
+                if (delay, algorithm, trial) in EXCLUDED_TRIALS:
+                    continue
                 ss = trial_path(delay, algorithm, trial, "_ss.txt")
                 js = trial_path(delay, algorithm, trial, ".json")
                 times, sample_rtt, cwnd = parse_ss(ss)
@@ -158,7 +185,7 @@ def collect():
                     raise ValueError(f"no samples found in {ss}")
                 end = max(times) - 1.0
                 mask = (times >= 5) & (times <= end)
-                p = periods(times, cwnd)
+                p = periods(times, cwnd, rtts[delay])
                 starts, durations = probe_rtt(times, cwnd)
                 row = {
                     "delay_ms": delay,
@@ -193,8 +220,8 @@ def summary(rows):
     print("\nE6 summary")
     print("==========")
     output = [
-        "| delay (ms) | RTT_min (ms) | Algorithm | Throughput (Mbps) | Utilization | Mean RTT (ms) | p99 queueing (ms) | Sawtooth period (s) | ProbeRTT period (s) |",
-        "|---:|---:|---|---:|---:|---:|---:|---:|---:|",
+        "| delay (ms) | RTT_min (ms) | Algorithm | Trials | Throughput (Mbps) | Utilization | Mean RTT (ms) | p99 queueing (ms) | Sawtooth period (s) | ProbeRTT period (s) |",
+        "|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for delay in sorted(CONFIGS):
         for algorithm in ALGORITHMS:
@@ -211,7 +238,7 @@ def summary(rows):
             print(f"{delay:>2} ms {LABELS[algorithm]:>5}: throughput {t:.2f} +/- {ts:.2f}, utilization {u:.2f}%, p99 queue {q:.2f} +/- {qs:.2f} ms, {period_label}{probe_label}")
             period_text = f"{p:.2f} +/- {ps:.2f}" if np.isfinite(p) else "n/a"
             probe_text = f"{bp:.2f} +/- {bps:.2f}" if np.isfinite(bp) else "n/a"
-            output.append(f"| {delay} | {rtt:.3f} | {LABELS[algorithm]} | {t:.2f} +/- {ts:.2f} | {u:.2f} +/- {us:.2f}% | {rt:.2f} +/- {rts:.2f} | {q:.2f} +/- {qs:.2f} | {period_text} | {probe_text} |")
+            output.append(f"| {delay} | {rtt:.3f} | {LABELS[algorithm]} | {len(group)} | {t:.2f} +/- {ts:.2f} | {u:.2f} +/- {us:.2f}% | {rt:.2f} +/- {rts:.2f} | {q:.2f} +/- {qs:.2f} | {period_text} | {probe_text} |")
     Path("e6_summary.md").write_text("\n".join(output) + "\n")
 
 
@@ -263,7 +290,7 @@ def plot_cwnd(rows):
     # at larger RTT is visible directly.
     fig, axes = plt.subplots(2, 2, figsize=(12, 7), sharey=False)
     for ax, delay in zip(axes.flat, sorted(CONFIGS)):
-        candidates = [r for r in rows if r["delay_ms"] == delay and r["algorithm"] == "reno" and r["trial"] == 1]
+        candidates = [r for r in rows if r["delay_ms"] == delay and r["algorithm"] == "reno" and r["trial"] == EXAMPLE_TRIAL]
         row = candidates[0]
         ax.plot(row["times"], row["cwnd"], color=COLORS["reno"], linewidth=0.7)
         ax.set_title(f"Reno, RTT_min ≈ {row['rtt_min_ms']:.1f} ms")

@@ -258,13 +258,21 @@ E5 shows the main practical advantage of a model-based algorithm. On a path with
 
 ### Question and hypothesis
 
-At fixed capacity `C = 50 Mbps` and buffer size `B = 1 BDP`, how does increasing the propagation RTT change the recovery dynamics of Reno, CUBIC, and BBR? Our main hypothesis was that Reno's sawtooth period grows approximately as `BDP × RTT`: increasing RTT increases both the number of packets in the BDP and the time required to add them back one packet per RTT. Therefore, Reno's recovery time should increase rapidly, approximately quadratically in `RTT_min`. CUBIC should be less directly tied to RTT because its window growth is based mainly on elapsed time. BBR should not show a Reno-style sawtooth; its ProbeRTT cycle should remain roughly independent of propagation RTT.
+At fixed capacity `C = 50 Mbps` and buffer size `B = 1 BDP`, how does increasing the propagation RTT change the recovery dynamics of Reno, CUBIC, and BBR? We tested five claims:
+
+1. **Reno's sawtooth period grows like `BDP × average RTT`**, i.e. roughly quadratically in `RTT_min`. Reno adds one packet per RTT and has to climb back about one BDP after every halving, and both the BDP and the time per step grow with the RTT.
+2. **CUBIC's period grows more slowly**, because its window growth is a function of elapsed time rather than of the RTT. Linux CUBIC uses the faster of its cubic curve and its Reno-like (TCP-friendly) curve. At small RTT the TCP-friendly curve should dominate, so CUBIC should behave like Reno (slightly slower); at large RTT the cubic curve should dominate, so CUBIC's period should fall below Reno's. The two curves should therefore cross.
+3. **Utilization of Reno and CUBIC stays roughly constant**, because with `B = 1 BDP` halving the window leaves about one BDP in flight at every RTT.
+4. **Peak (p99) queueing delay of Reno and CUBIC tracks `B/C = RTT_min`**, while BBR stays below it.
+5. **BBR's ProbeRTT cycle (about every 10 s) does not depend on the RTT.**
 
 ### Experimental setup
 
-We kept the bottleneck at 50 Mbps and used a 1-BDP buffer. We varied the configured one-way `netem` delay over 5, 10, 20, and 40 ms, giving measured minimum RTTs of approximately 10.029, 20.1, 40.078, and 80.021 ms. The 10-ms-delay condition reuses the five 1-BDP E1 trials. For the other three delays, Reno, CUBIC, and BBR each used five trials. Reno at 40-ms one-way delay ran for 120 seconds because a 60-second run contains too few sawtooth cycles; the other trials ran for 60 seconds. Throughput and RTT statistics exclude the first 5 seconds and the final 1 second. Sawtooth events were detected as cwnd drops of more than 20% separated by at least 1 second.
+We kept the bottleneck at 50 Mbps and used a 1-BDP buffer. We varied the configured one-way `netem` delay over 5, 10, 20, and 40 ms, giving measured minimum RTTs of 10.029, 20.023, 40.078, and 80.021 ms, i.e. BDPs of about 42, 83, 167, and 333 packets. The 10-ms-delay condition reuses the five 1-BDP E1 trials. For the other three delays, Reno, CUBIC, and BBR were each run for five trials. At 40 ms one-way delay Reno ran for 120 s because a 60 s run contains too few sawtooth cycles at an 80 ms RTT; every other trial ran for 60 s. Four trials were excluded because the virtual machine was paused during them (see *Limitations*), so some rows use fewer than five trials; the `Trials` column of `e6_summary.md` gives the number used.
 
-The validation ping files and queue configuration are in `data/validation/`. The minimum RTTs were taken from the ping results rather than from the configured delay. The first ping at the 20-ms and 40-ms settings was a transient queueing outlier, but the minimum and subsequent steady-state pings were approximately 40.1 and 80.0 ms, respectively.
+Throughput and RTT statistics exclude the first 5 seconds and the final 1 second. A sawtooth event is a cwnd drop of more than 20% within three samples. One loss event spans several samples, so events closer than `10 × RTT_min` (0.1, 0.2, 0.4, and 0.8 s) are merged, and the last second of each trial is ignored because the kernel resets cwnd when the flow ends. The merge gap has to scale with the RTT: at `RTT_min = 10 ms` the period is only about 0.65 s, so a fixed gap of 1 s would swallow every second cycle and report twice the true period.
+
+The validation ping files and queue configuration are in `data/validation/`. The minimum RTTs come from the ping results rather than from the configured delay. The first ping reply is much larger than the rest (for example 81.7 ms at the 40-ms RTT setting) because it also waits for ARP resolution, so the minimum, which equals the steady-state replies, is used. The `tc` output confirms the buffer scales with the BDP (for example `limit 166` at the 40-ms RTT setting).
 
 To reproduce the analysis and plots:
 
@@ -272,13 +280,29 @@ To reproduce the analysis and plots:
 python3 analyze_e6.py
 ```
 
+### Model predictions
+
+With `B = 1 BDP` the window peaks at `W_max = BDP + B ≈ 2 BDP`.
+
+* **Reno:** the climb from BDP back to 2 BDP takes BDP RTTs. The RTT rises during the climb as the queue fills, and in E1 the mean RTT was about `1.5 × RTT_min`, so `period ≈ BDP × 1.5 × RTT_min`.
+* **CUBIC:** the period is the shorter of the cubic return time `K = cbrt(W_max (1 − β) / C_c)` (β = 0.7, C_c = 0.4, independent of the RTT) and the TCP-friendly recovery time, which adds `3(1 − β)/(1 + β) ≈ 0.53` packets per RTT and has to recover `(1 − β) W_max` packets at the measured mean RTT.
+
 ### Sawtooth period
 
 ![Reno and CUBIC sawtooth period versus RTT](plots/e6/sawtooth_period_vs_rtt.png)
 
-Reno's measured median sawtooth period increased from 1.33 s at about 10 ms RTT to 2.60 s at 20 ms, 9.75 s at 40 ms, and 38.09 s at 80 ms. This is consistent with the predicted rapid growth: the approximate period is `BDP × average RTT`, and both factors increase with RTT. The 80-ms result has only a small number of cycles even with the longer Reno run, so it should be interpreted as evidence of the trend rather than as a precise estimate.
+| RTT_min | Reno measured | Reno model | CUBIC measured | CUBIC model (dominant law) |
+|---:|---:|---:|---:|---:|
+| 10.0 ms | 0.66 ± 0.00 s | 0.63 s | 0.84 ± 0.00 s | 0.79 s (TCP-friendly) |
+| 20.0 ms | 2.60 ± 0.00 s | 2.51 s | 3.44 ± 0.01 s | 3.31 s (TCP-friendly) |
+| 40.1 ms | 9.75 ± 0.92 s | 10.04 s | 7.37 ± 0.00 s (3 trials) | 6.30 s (cubic) |
+| 80.0 ms | 40.24 ± 1.97 s | 40.02 s | no complete cycle in 60 s | 7.94 s (cubic) |
 
-CUBIC measured 1.69, 3.44, and 6.81 s at approximately 10, 20, and 40 ms RTT. At approximately 80 ms RTT, four of five CUBIC trials did not contain enough detected drops for a reliable period estimate. Thus, the data support a weaker RTT dependence than Reno over the lower RTT settings, but do not justify a strong conclusion for the highest setting. In particular, the CUBIC result is not a clean test of the pure `W(t) = C(t-K)^3 + W_max` formula because Linux CUBIC can also enter its TCP-friendly region and because the run length limits the number of observable cycles.
+Values are means ± standard deviations of the per-trial median period.
+
+**Reno** follows the model closely. Each doubling of the RTT multiplies the period by about 4 (0.66 → 2.60 → 9.75 → 40.2 s), which is the quadratic growth predicted by `BDP × RTT`, and the measured values are within 5% of the model at every RTT. The 80-ms point is based on only one or two complete cycles per trial even with the 120 s runs, so it shows the trend more reliably than it fixes the exact value.
+
+**CUBIC** shows the predicted change of regime. At 10 and 20 ms RTT its period is slightly longer than Reno's (0.84 vs 0.66 s and 3.44 vs 2.60 s), and the TCP-friendly estimate explains it: Linux CUBIC's Reno-like curve adds only 0.53 packets per RTT compared with Reno's 1, and the cubic curve itself would be much slower (K = 4.0 and 5.0 s). At 40 ms RTT CUBIC's period (7.37 s) is shorter than Reno's (9.75 s), because there the cubic curve is faster than the TCP-friendly one. The crossover therefore lies between 20 and 40 ms RTT, as predicted. The measured CUBIC period at 40 ms RTT is about 17% longer than the 6.3 s model value, and we did not isolate why; the model ignores effects such as slow-start exit and fast convergence in Linux CUBIC. The prediction that CUBIC stays near 8 s at 80 ms RTT, while Reno needs 40 s, could not be tested (see *Limitations*).
 
 ![Reno cwnd at different RTTs](plots/e6/reno_cwnd_by_rtt.png)
 
@@ -288,18 +312,27 @@ CUBIC measured 1.69, 3.44, and 6.81 s at approximately 10, 20, and 40 ms RTT. At
 
 ![Utilization versus RTT](plots/e6/utilization_vs_rtt.png)
 
-Throughput stayed close to the 50-Mbps bottleneck for Reno and CUBIC: approximately 47.55–47.82 Mbps, or 95.1–95.6% utilization, across the RTT settings. BBR was slightly lower at 46.48–46.92 Mbps, or 93.0–93.8% utilization. Thus, with a 1-BDP buffer, changing propagation RTT affected the recovery time much more than the long-run link utilization.
+Throughput stayed close to the 50 Mbps bottleneck for Reno and CUBIC: 47.55–47.82 Mbps, or 95.1–95.6% utilization, at every RTT setting. BBR was slightly lower at 46.48–46.92 Mbps, or 93.0–93.8% utilization; the roughly 2% gap is consistent with the ProbeRTT dips analysed in E1. With a 1-BDP buffer, changing the propagation RTT therefore changed the recovery time much more than the long-run utilization, which supports claim 3: halving cwnd leaves the pipe full at every RTT, so the link does not idle.
 
 ![p99 queueing delay versus RTT](plots/e6/queueing_delay_vs_rtt.png)
 
-For Reno and CUBIC, p99 queueing delay tracked the prediction `B/C = RTT_min`: it was about 9.9 ms at 10 ms RTT, 20 ms at 20 ms RTT, 40 ms at 40 ms RTT, and 80–81 ms at 80 ms RTT. BBR stayed below this line because it did not fill the buffer: its p99 queueing delay ranged from 5.7 to 21.7 ms. This reproduces the E2 observation that BBR can maintain high utilization without creating the same standing queue as loss-based algorithms.
+For Reno and CUBIC, p99 queueing delay tracked the prediction `B/C = RTT_min` to within about 1 ms: 9.9 and 9.8 ms at 10 ms RTT, 20.4 and 19.9 ms at 20 ms, 39.5 and 39.8 ms at 40 ms, and 79.7 and 81.1 ms at 80 ms. BBR stayed below this line because it does not fill the buffer: its p99 queueing delay was 5.6, 11.1, 12.1, and 21.7 ms. This reproduces the E2 observation at another operating point.
 
 ### BBR ProbeRTT behavior
 
 ![BBR ProbeRTT period versus RTT](plots/e6/bbr_probe_rtt_period_vs_rtt.png)
 
-BBR did not produce a Reno-style sawtooth in the cwnd detector. Its measured ProbeRTT period was approximately 10.2, 10.3, 10.4, and 11.7 s as RTT increased. The small increase at the highest RTT is within the variation of the finite traces; overall, the period is much less sensitive to RTT than Reno's recovery cycle. This supports the hypothesis that BBR's periodic behavior is controlled primarily by its ProbeRTT mechanism rather than by the propagation RTT.
+BBR did not produce a Reno-style sawtooth. Its measured ProbeRTT period was 10.2, 10.3, 10.5, and 11.7 s as the RTT increased from 10 to 80 ms, while Reno's period grew by a factor of 60 over the same range. This supports claim 5: BBR's periodic behavior is controlled by its ProbeRTT timer (about 10 s) rather than by the propagation RTT. The small increase at 80 ms RTT is based on 60 s runs that contain only about five dips per trial, so we cannot tell whether it is a real effect or noise.
+
+### Limitations
+
+* **Four trials were excluded because the VM was apparently suspended during the run.** The `ss` sampler files show timestamp jumps although iperf3 reports a 60 s flow, which we interpret as the VM being paused (we did not record why): BBR at 10 ms RTT, trial 3 (435.6 s jump at t = 40 s); BBR at 40 ms RTT, trial 1 (58.1 s at t = 16 s); CUBIC at 40 ms RTT, trial 3 (15.3 s at t = 59 s) and trial 5 (86.6 s at t = 38 s). A paused VM also pauses the emulated delays and queues, so we do not trust these runs as measurements of the algorithm. We did not re-run them. They are excluded from every E6 statistic (the list is `EXCLUDED_TRIALS` in `analyze_e6.py`, and the raw files stay in `data/e6/`), so BBR at 10 and 40 ms RTT uses four trials and CUBIC at 40 ms RTT uses only three. The CUBIC period at 40 ms RTT is therefore the least precise measured value (the three trials agree closely, but three trials is below the five we used elsewhere).
+* **CUBIC at 80 ms RTT was not characterized.** Those runs lasted 60 s, and in that time CUBIC never completed a cycle: its window was still climbing (about 565 packets at 30 s and 560–610 at 55 s, against a peak of about 700 packets when the buffer fills), and only one trial shows a real back-off, at 49 s. The first cycle starts from the slow-start exit rather than from a halving, so it says nothing about the steady-state period either. The crossover claim is therefore tested only up to 40 ms RTT, and the 80-ms CUBIC period is missing from the table. Re-running CUBIC at 80 ms RTT for 120 s would close this gap.
+* **Few cycles at long RTT.** Reno at 80 ms RTT has one or two complete cycles per trial, and BBR at 80 ms RTT has about five ProbeRTT dips, so the standard deviations there describe the trial-to-trial spread of very few events.
+* **One outlier trial.** Reno at 40 ms RTT, trial 1, has a median period of 8.1 s against about 10.2 s in the other four trials, and it also had more retransmissions (612 vs about 350) and lower throughput (46.33 vs 47.85 Mbps). We kept it in the statistics, which explains the larger standard deviations in that row (9.75 ± 0.92 s; 47.55 ± 0.68 Mbps), and we did not find the cause. The example cwnd figure uses trial 2 for this reason.
+* **The 10 ms RTT point is E1.** It reuses the E1 files, which have no separate ping record; its RTT_min (20.023 ms) is the lowest `ss` RTT in those files.
+* **Single emulated environment.** All data comes from one VM, and the VM-suspension problem above shows that emulation artifacts can corrupt individual trials; the checks we ran (timestamp gaps, per-trial agreement) cannot rule out smaller timing effects.
 
 ### E6 conclusion
 
-The experiment supports the main claim: increasing RTT makes Reno's loss-recovery sawtooth much slower, while utilization remains near the bottleneck rate when the buffer is 1 BDP. CUBIC also changes with RTT, but its lower-RTT periods grow less sharply and its 80-ms runs do not provide enough cycles for a reliable estimate. BBR avoids the loss-based sawtooth and maintains an approximately 10–12-second ProbeRTT cycle. The full per-trial summary is in `e6_summary.md`.
+The experiment supports the main claim. Reno's sawtooth period grew by a factor of about 4 for every doubling of the RTT, from 0.66 s to 40.2 s, and matched `BDP × 1.5 × RTT_min` within 5%, while utilization stayed near 95% because the buffer scaled with the BDP. CUBIC changed regime as predicted: slightly slower than Reno at 10–20 ms RTT, where its TCP-friendly curve dominates, and faster than Reno at 40 ms RTT, where the cubic curve dominates; the 80-ms CUBIC point could not be measured with 60 s runs. Peak queueing delay of the loss-based algorithms followed `B/C = RTT_min`, BBR stayed below it, and BBR's ProbeRTT cycle stayed near 10 s at every RTT. The full per-trial summary is in `e6_summary.md`.
