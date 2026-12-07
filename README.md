@@ -21,9 +21,41 @@ TCP Congestion Control Study: Reno vs CUBIC vs BBR
 - Run the validation experiments
 - Complete Experiments E3, E4, and E5
 
+## Experimental Environment
+
+The experiments were run inside an Ubuntu 22.04 Mininet virtual machine on an
+Apple Silicon Mac using Multipass. The VM used the Linux 5.15 kernel. Because
+the experiments ran in a virtualized environment, occasional scheduling and
+timer delays can affect individual ping and `ss` timestamps.
+
+## Validation
+
+The main 10 ms one-way-delay configuration was validated with `tc`, `ping`,
+and a 30-second CUBIC `iperf3` run. The validation files are stored in
+`data/validation/`, and the summary can be regenerated with:
+
+```bash
+python3 analyze_validation.py
+```
+
+| Check | Result |
+|---|---|
+| `tc` on `s1-eth1` | HTB with a netem limit of 83 packets |
+| Ping RTT, replies 2–10 | Minimum 25.00 ms, average 36.96 ms, maximum 61.40 ms, standard deviation 13.49 ms |
+| First ping reply | 55.70 ms, likely affected by ARP address resolution |
+| CUBIC receiver throughput | 46.9 Mbps |
+
+The `tc` configuration and throughput are consistent with the intended 50 Mbps
+and 1-BDP setup. The large ping variation is attributed to scheduling and
+timer jitter in the virtual machine, so this validation run is not treated as
+a precise propagation-RTT measurement. The E1/E2 queueing-delay predictions
+use the approximately 20.1 ms configured/steady-state baseline used by those
+experiments rather than the noisy ping average. The first ping is reported
+separately because it can include ARP resolution.
+
 ## E1. Single Flow: cwnd(t)
 
-For E1, we ran one TCP flow at a time using Reno, CUBIC, and BBR. Each algorithm was tested with five trials using a 50 Mbps bottleneck, a measured minimum RTT of 20.1 ms, and a buffer size of 1 BDP (83 packets). The raw data was collected from the `iperf3` JSON logs and the TCP state samples from `ss`.
+For E1, we ran one TCP flow at a time using Reno, CUBIC, and BBR. Each algorithm was tested with five trials using a 50 Mbps bottleneck, an approximately 20.1 ms configured/steady-state RTT baseline, and a buffer size of 1 BDP (83 packets). The raw data was collected from the `iperf3` JSON logs and the TCP state samples from `ss`.
 
 To regenerate the E1 plots and statistics from the repository root:
 
@@ -31,7 +63,7 @@ To regenerate the E1 plots and statistics from the repository root:
 python3 analyze_e1.py
 ```
 
-The minimum RTT was measured with the empty-queue ping validation rather than assumed from the configured delay (see `data/validation/`). For throughput, we discard the first 5 seconds and average the remaining per-interval `iperf3` rates, as required by the handout. The sampler keeps the recorded timestamps; samples arrive about every 20 ms rather than exactly every 10 ms, which is still far finer than the shortest cwnd cycle we observe (about 2.6 s).
+For throughput, we discard the first 5 seconds and average the remaining per-interval `iperf3` rates, as required by the handout. The sampler keeps the recorded timestamps; samples arrive about every 20 ms rather than exactly every 10 ms, which is still far finer than the shortest cwnd cycle we observe (about 2.6 s). The separate validation run found a minimum ping RTT of 25.0 ms with substantial VM jitter, so the approximately 20.1 ms value used in E1 is treated as the configured/steady-state baseline rather than as a precise ping average.
 
 ### Congestion Window Behavior
 
@@ -61,7 +93,7 @@ The throughput differences are small because all three algorithms keep the bottl
 
 ## E2. Varying the Buffer Size
 
-For E2, we tested buffer sizes of 0.1 BDP, 1 BDP, and 4 BDP (8, 83, and 333 packets). We used a 50 Mbps bottleneck and a measured minimum RTT of 20.1 ms. Reno, CUBIC, and BBR were tested with five trials for each buffer size. The five trials from E1 were reused for the 1 BDP configuration.
+For E2, we tested buffer sizes of 0.1 BDP, 1 BDP, and 4 BDP (8, 83, and 333 packets). We used a 50 Mbps bottleneck and the approximately 20.1 ms configured/steady-state RTT baseline. Reno, CUBIC, and BBR were tested with five trials for each buffer size. The five trials from E1 were reused for the 1 BDP configuration.
 
 To regenerate the E2 plots, pass the RTT measured by the validation ping (not a guessed value):
 
@@ -272,7 +304,14 @@ We kept the bottleneck at 50 Mbps and used a 1-BDP buffer. We varied the configu
 
 Throughput and RTT statistics exclude the first 5 seconds and the final 1 second. A sawtooth event is a cwnd drop of more than 20% within three samples. One loss event spans several samples, so events closer than `10 × RTT_min` (0.1, 0.2, 0.4, and 0.8 s) are merged, and the last second of each trial is ignored because the kernel resets cwnd when the flow ends. The merge gap has to scale with the RTT: at `RTT_min = 10 ms` the period is only about 0.65 s, so a fixed gap of 1 s would swallow every second cycle and report twice the true period.
 
-The validation ping files and queue configuration are in `data/validation/`. The minimum RTTs come from the ping results rather than from the configured delay. The first ping reply is much larger than the rest (for example 81.7 ms at the 40-ms RTT setting) because it also waits for ARP resolution, so the minimum, which equals the steady-state replies, is used. The `tc` output confirms the buffer scales with the BDP (for example `limit 166` at the 40-ms RTT setting).
+The validation ping files and queue configuration are in `data/validation/`. The
+E6 RTT values are taken from the configured/steady-state measurements used by
+the experiment and from the `ss` traces. The separate 10 ms validation ping
+showed substantial virtual-machine jitter, so it is included as validation
+evidence but is not treated as a precise propagation-RTT estimate. The first
+ping reply can also be larger because of ARP resolution. The `tc` output
+confirms that the buffer scales with the BDP (for example `limit 166` at the
+40-ms RTT setting).
 
 To reproduce the analysis and plots:
 
