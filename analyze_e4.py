@@ -3,7 +3,7 @@
 # For each buffer size: throughput share of each flow, jain's index, avg RTT
 # of the bbr flow and retransmits.
 # makes plots/e4/e4_share.png, e4_jain.png, e4_jain_time.png and e4.md
-# run: python3 analysis/analyze_e4.py
+# run: python3 analyze_e4.py
 
 import glob
 import os
