@@ -1,0 +1,15 @@
+PING 10.0.0.101 (10.0.0.101) 56(84) bytes of data.
+64 bytes from 10.0.0.101: icmp_seq=1 ttl=64 time=130 ms
+64 bytes from 10.0.0.101: icmp_seq=2 ttl=64 time=55.1 ms
+64 bytes from 10.0.0.101: icmp_seq=3 ttl=64 time=63.4 ms
+64 bytes from 10.0.0.101: icmp_seq=4 ttl=64 time=40.4 ms
+64 bytes from 10.0.0.101: icmp_seq=5 ttl=64 time=31.4 ms
+64 bytes from 10.0.0.101: icmp_seq=6 ttl=64 time=50.9 ms
+64 bytes from 10.0.0.101: icmp_seq=7 ttl=64 time=63.1 ms
+64 bytes from 10.0.0.101: icmp_seq=8 ttl=64 time=44.0 ms
+64 bytes from 10.0.0.101: icmp_seq=9 ttl=64 time=45.3 ms
+64 bytes from 10.0.0.101: icmp_seq=10 ttl=64 time=46.9 ms
+
+--- 10.0.0.101 ping statistics ---
+10 packets transmitted, 10 received, 0% packet loss, time 9304ms
+rtt min/avg/max/mdev = 31.371/57.032/129.825/26.004 ms
