@@ -4,7 +4,7 @@
 # from the ss files), x0/x1 vs RTT1/RTT0 and (RTT1/RTT0)^2, and jain's index
 # (overall + sliding 5s window).
 # makes plots/e3/e3_ratio.png, e3_jain_time.png, e3_throughput.png and e3.md
-# run: python3 analysis/analyze_e3.py
+# run: python3 analyze_e3.py
 
 import glob
 import os
