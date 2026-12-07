@@ -254,6 +254,12 @@ In short, neither algorithm is fair to the other across buffer sizes. BBR is ove
 
 For E5, a single flow ran over the 50 Mbps bottleneck (RTT_min = 20 ms, B = 1 BDP), with random loss of 0.01%, 0.1%, and 1% added to the data direction (s1 → s2). Each algorithm ran five 60 s trials per loss rate.
 
+Alisha's Mininet VM could not boot reliably on her Apple Silicon M2 Mac.
+Because the E3–E5 experiments had to be completed on the shared VM and the
+project deadline limited the available runtime, only three E5 loss rates were
+completed: 0.01%, 0.1%, and 1%. The required 0.5% and 2% loss-rate experiments
+are documented as limitations.
+
 We compare against the Mathis model for Reno, `x = (MSS / RTT) · √(3 / (2p))`, capped at C = 50 Mbps. Each trial's prediction uses that trial's own MSS (1448 B) and average `ss` RTT.
 
 ![E5 throughput versus random loss](plots/e5/e5_throughput_vs_loss.png)
