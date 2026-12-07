@@ -157,17 +157,104 @@ Default configurations (all at C = 50 Mbps, snd0 one-way delay 10 ms):
 
 Each configuration also saves `*_ping_snd*.txt` and `*_tc_qdisc.txt` next to its data. Finished trials are skipped, so an interrupted run can be restarted with the same command.
 
+The raw `*_ss.txt` logs for E3–E5 are kept locally because they are too large for GitHub. The analysis scripts read them (for RTT and MSS), so the committed tables (`plots/e3/e3.md`, `plots/e4/e4.md`, `plots/e5/e5.md`) and plots are the outputs of the full local data set. A fresh clone can reproduce the throughput numbers from the `iperf3` JSON files but not the RTT columns.
+
+The RTT_min values used below (20 ms for snd0, and 40 or 80 ms for snd1 in E3) are the configured values, which the E1 validation ping confirmed (20.1 ms). The empty-queue pings saved for E3–E5 show higher and more variable RTTs (minimums of 22–31 ms for snd0), so those pings probably did not run on a fully idle path. The steady-state `ss` RTTs agree with the configured values: for example, a single BBR flow, which keeps almost no queue, averaged 22.6–23.7 ms in E5.
+
 ## E3. Two Flows with Different RTTs
 
-_TODO (Alisha): results pending. Insert `plots/e3/e3_ratio.png`, `e3_throughput.png`, `e3_jain_time.png` and the table from `plots/e3/e3.md`, then compare x0/x1 with RTT1/RTT0 and (RTT1/RTT0)²._
+For E3, two flows with the same algorithm shared the bottleneck: snd0 had a 10 ms one-way delay (RTT_min = 20 ms) and snd1 had a one-way delay of 20 or 40 ms (RTT_min = 40 or 80 ms). The bottleneck was 50 Mbps with a 1-BDP buffer (83 packets, sized for snd0's RTT). Both flows started at the same time and ran for 60 s, with five trials per configuration. Throughput is the steady-state average after the first 5 s. RTT0 and RTT1 are the average `ss` RTTs after 5 s, so they include queueing delay.
+
+![E3 throughput ratio versus RTT ratio](plots/e3/e3_ratio.png)
+
+| Algorithm | --delay1 | x0 (Mbps) | x1 (Mbps) | RTT0 (ms) | RTT1 (ms) | x0/x1 | RTT1/RTT0 | (RTT1/RTT0)² | Jain J |
+|---|---|---|---|---|---|---|---|---|---|
+| Reno | 20 ms | 27.0 ± 1.3 | 20.2 ± 1.5 | 31.2 ± 0.2 | 51.3 ± 0.1 | 1.35 ± 0.16 | 1.64 ± 0.01 | 2.70 ± 0.02 | 0.977 ± 0.014 |
+| CUBIC | 20 ms | 23.6 ± 2.2 | 23.9 ± 2.4 | 37.0 ± 1.2 | 57.6 ± 0.7 | 1.01 ± 0.19 | 1.56 ± 0.05 | 2.43 ± 0.16 | 0.993 ± 0.005 |
+| BBR | 20 ms | 24.8 ± 0.3 | 22.1 ± 0.4 | 39.1 ± 0.0 | 59.2 ± 0.0 | 1.12 ± 0.03 | 1.52 ± 0.00 | 2.30 ± 0.01 | 0.997 ± 0.002 |
+| Reno | 40 ms | 33.8 ± 1.9 | 14.1 ± 1.7 | 33.5 ± 2.3 | 93.6 ± 2.3 | 2.45 ± 0.43 | 2.80 ± 0.13 | 7.84 ± 0.72 | 0.853 ± 0.044 |
+| CUBIC | 40 ms | 27.7 ± 1.2 | 20.3 ± 1.3 | 36.8 ± 1.3 | 97.2 ± 0.7 | 1.37 ± 0.16 | 2.64 ± 0.08 | 6.99 ± 0.45 | 0.975 ± 0.018 |
+| BBR | 40 ms | 24.3 ± 0.8 | 22.7 ± 0.8 | 39.0 ± 0.1 | 99.0 ± 0.0 | 1.07 ± 0.08 | 2.54 ± 0.01 | 6.45 ± 0.03 | 0.998 ± 0.003 |
+
+_Mean ± sample standard deviation over five trials._
+
+The measured RTT ratios (about 1.5–1.6 and 2.5–2.8) are smaller than the propagation ratios (2 and 4) because both flows wait in the same queue. The shared queueing delay is added to both RTTs. For example, Reno's RTT0 of 31.2 ms is about 20 ms of propagation plus about 11 ms of queueing, which matches Reno's mean queueing delay at 1 BDP in E2 (10.7 ms). RTT1 = 51.3 ms is about 40 + 11 ms. We compare the throughput ratio with the measured RTT ratio because that is the RTT each flow actually experiences.
+
+![E3 per-flow throughput](plots/e3/e3_throughput.png)
+
+**Reno** shows clear RTT unfairness: the short-RTT flow received 1.35× and 2.45× the throughput of the long-RTT flow. Reno adds one packet per RTT, so the flow with the shorter RTT grows its window faster and recovers sooner after each loss. Its ratios fall close to, and slightly below, the simple `x0/x1 = RTT1/RTT0` line (1.64 and 2.80), and far below the `(RTT1/RTT0)²` prediction (2.70 and 7.84). The squared model assumes that both flows always lose packets in the same drop-tail overflow event. Our data suggest that losses were not fully synchronized, so the result is closer to the linear model, where both flows see about the same loss rate and `x ∝ 1/(RTT·√p)`. Fairness drops from J = 0.977 to 0.853 as the RTT gap grows.
+
+**CUBIC** is much fairer. The ratio was 1.01 at `--delay1 20ms` and 1.37 at 40 ms, both well below Reno. This is expected because CUBIC's window growth `W(t) = C(t − K)³ + W_max` depends on the time since the last loss rather than on the number of RTTs, so a long-RTT flow is not penalized as much. CUBIC still favors the short flow somewhat at the larger RTT gap. One likely reason is the TCP-friendly (Reno-like) region seen in E1, which is RTT-dependent. Slow start and loss recovery are also driven by ACKs, so they still depend on RTT.
+
+**BBR** was the fairest: x0/x1 was 1.12 and 1.07, and J ≈ 0.997–0.998 at both settings. BBR paces at its bottleneck-bandwidth estimate rather than growing a window once per RTT, so RTT has little effect on its share. Two BBR flows did build a standing queue, though: RTT0 was about 39 ms, or roughly 19 ms of queueing, compared with about 3 ms for a single BBR flow in E1. Each flow is allowed about 2 × its estimated BDP in flight, and together the two flows hold more than the pipe can carry. BBR has been reported to favor long-RTT flows in some deep-buffer settings because of this in-flight cap. With a 1-BDP buffer we did not see that effect; the short flow kept a small advantage.
+
+![E3 Jain's index over time](plots/e3/e3_jain_time.png)
+
+The sliding 5 s Jain's index shows the same ordering over time. BBR converges to J ≈ 1 within about 10–15 s at both settings. CUBIC converges more slowly, taking about 30 s at `--delay1 40ms`. Reno at 40 ms never converges: its index stays around 0.8–0.9 and varies widely between trials.
 
 ## E4. BBR vs CUBIC
 
-_TODO (Alisha): results pending. Insert `plots/e4/e4_share.png`, `e4_jain.png`, `e4_jain_time.png` and the table from `plots/e4/e4.md`, then explain how the BBR share changes with buffer size._
+For E4, one BBR flow (snd0) and one CUBIC flow (snd1) with the same RTT_min (20 ms) shared the 50 Mbps bottleneck. We varied the buffer over 0.1, 1, and 4 BDP (8, 83, and 333 packets), with five 60 s trials each.
+
+![E4 throughput share](plots/e4/e4_share.png)
+
+| --buf | BBR x (Mbps) | CUBIC x (Mbps) | BBR share | CUBIC share | Jain J | BBR avg RTT (ms) | BBR retx | CUBIC retx |
+|---|---|---|---|---|---|---|---|---|
+| 0.1 | 44.8 ± 0.1 | 1.4 ± 0.0 | 0.97 ± 0.00 | 0.03 ± 0.00 | 0.532 ± 0.001 | 21.3 ± 0.1 | 8348 ± 185 | 668 ± 14 |
+| 1 | 42.3 ± 0.1 | 4.4 ± 0.3 | 0.91 ± 0.01 | 0.09 ± 0.01 | 0.602 ± 0.007 | 35.7 ± 0.2 | 1754 ± 179 | 305 ± 36 |
+| 4 | 18.4 ± 0.5 | 29.8 ± 0.5 | 0.38 ± 0.01 | 0.62 ± 0.01 | 0.947 ± 0.009 | 74.8 ± 0.7 | 150 ± 21 | 173 ± 34 |
+
+_Mean ± sample standard deviation over five trials._
+
+The buffer size reverses which flow wins. With shallow buffers, BBR takes almost all the bandwidth: 97% of the throughput at 0.1 BDP and 91% at 1 BDP. With a 4-BDP buffer, CUBIC gets 62% and BBR drops to 38%.
+
+**Shallow buffers (0.1 and 1 BDP).** BBR does not treat packet loss as a congestion signal. It keeps pacing at its bandwidth estimate even while the small queue overflows, which is why it retransmitted about 8,300 packets per run at 0.1 BDP (the same behavior as the single-flow BBR runs in E2). CUBIC does treat every loss as congestion. The overflows that BBR causes keep forcing CUBIC to back off, so CUBIC never builds a window large enough to claim its share: it got only 1.4 Mbps at 0.1 BDP and 4.4 Mbps at 1 BDP. Jain's index of 0.53 at 0.1 BDP is close to the worst possible value for two flows (0.5).
+
+**Deep buffer (4 BDP).** CUBIC now has room to grow its window into the large queue before it sees a loss, so it fills the buffer. BBR cannot match this because its in-flight data is capped at about 2 × its estimated BDP, and that estimate uses RTprop, the *minimum* RTT (about 20 ms). The queue that CUBIC builds therefore does not raise BBR's cap, but it does hold CUBIC's packets. BBR's average RTT of 74.8 ms shows that BBR is also stuck behind about 55 ms of queueing created by CUBIC, which is the E2 bufferbloat result again. With fewer losses, retransmissions for both flows drop to about 150–170 per run.
+
+![E4 Jain's index](plots/e4/e4_jain.png)
+
+![E4 Jain's index over time](plots/e4/e4_jain_time.png)
+
+Over time, the 0.1- and 1-BDP runs stay flat at J ≈ 0.53 and 0.60, so BBR's dominance is steady rather than a startup transient. The 4-BDP runs swing between about 0.75 and 1.0. The share moves back and forth between the two flows instead of settling, which fits BBR's periodic probing (ProbeBW gain cycles and ProbeRTT) interacting with CUBIC's fill-and-drain cycle. We did not instrument BBR's state machine, so we have not confirmed which phase causes each swing.
+
+In short, neither algorithm is fair to the other across buffer sizes. BBR is overly aggressive when buffers are at or below 1 BDP, and CUBIC wins when buffers are deep.
 
 ## E5. Random Loss
 
-_TODO (Alisha): results pending. Insert `plots/e5/e5_throughput_vs_loss.png` and the table from `plots/e5/e5.md`, then compare Reno with the Mathis prediction and explain why BBR is less sensitive to random loss._
+For E5, a single flow ran over the 50 Mbps bottleneck (RTT_min = 20 ms, B = 1 BDP), with random loss of 0.01%, 0.1%, and 1% added to the data direction (s1 → s2). Each algorithm ran five 60 s trials per loss rate.
+
+We compare against the Mathis model for Reno, `x = (MSS / RTT) · √(3 / (2p))`, capped at C = 50 Mbps. Each trial's prediction uses that trial's own MSS (1448 B) and average `ss` RTT.
+
+![E5 throughput versus random loss](plots/e5/e5_throughput_vs_loss.png)
+
+| --loss (%) | p | Algorithm | Throughput (Mbps) | Avg RTT (ms) | Mathis (Mbps, capped) | Measured / Mathis | Retransmits |
+|---|---|---|---|---|---|---|---|
+| 0.01 | 0.0001 | Reno | 45.5 ± 0.9 | 27.5 ± 0.9 | 49.8 ± 0.5 | 0.91 | 212 ± 2 |
+| 0.01 | 0.0001 | CUBIC | 47.0 ± 0.2 | 27.4 ± 1.8 | 49.3 ± 1.0 | 0.95 | 47 ± 16 |
+| 0.01 | 0.0001 | BBR | 46.7 ± 0.1 | 23.7 ± 0.0 | 50.0 ± 0.0 | 0.93 | 246 ± 10 |
+| 0.1 | 0.001 | Reno | 17.5 ± 1.5 | 28.0 ± 0.6 | 16.0 ± 0.3 | 1.09 | 187 ± 89 |
+| 0.1 | 0.001 | CUBIC | 12.1 ± 1.3 | 30.6 ± 5.9 | 15.1 ± 2.8 | 0.80 | 69 ± 5 |
+| 0.1 | 0.001 | BBR | 46.9 ± 0.1 | 23.6 ± 0.0 | 19.0 ± 0.0 | 2.47 | 472 ± 59 |
+| 1 | 0.01 | Reno | 3.5 ± 0.5 | 31.0 ± 7.5 | 4.7 ± 0.9 | 0.74 | 229 ± 71 |
+| 1 | 0.01 | CUBIC | 3.8 ± 0.2 | 26.9 ± 4.2 | 5.4 ± 0.7 | 0.70 | 197 ± 10 |
+| 1 | 0.01 | BBR | 46.6 ± 0.1 | 22.6 ± 0.1 | 6.3 ± 0.0 | 7.42 | 2657 ± 109 |
+
+_Mean ± sample standard deviation over five trials. Mathis is a model of Reno, so the Reno rows are the main comparison._
+
+**Reno vs the Mathis model.** Reno follows the `1/√p` trend: throughput falls from 45.5 to 17.5 to 3.5 Mbps as p increases 100×. Measured/Mathis is 0.91, 1.09, and 0.74.
+
+- At p = 0.0001, the uncapped model predicts more than the link can carry, so Reno is link-limited and the comparison mostly reflects the cap.
+- At p = 0.001, the model is within about 10% of the measurement.
+- At p = 0.01, Reno falls 26% below the model. Mathis assumes every loss is repaired by fast retransmit. At 1% loss the window is only a handful of packets, so a lost packet is more likely to leave too few duplicate ACKs and trigger a retransmission timeout, which the model ignores. This is a likely explanation, but we did not count timeouts separately.
+
+**CUBIC** is close to Reno at the lowest and highest loss rates. Unexpectedly, it is noticeably lower at p = 0.001 (12.1 vs 17.5 Mbps). In theory, CUBIC's TCP-friendly mode is designed to give at least Reno's throughput in this regime, so the simple model does not explain the gap. The large RTT variation in those runs (± 5.9 ms) suggests that the trials were not uniform. We would need more trials or kernel-level instrumentation to explain this result.
+
+**BBR** was essentially unaffected by random loss: 46.6–46.9 Mbps at every loss rate, which is 2.5× the Mathis value at p = 0.001 and 7.4× at p = 0.01. BBR sets its sending rate from measured delivery rate and minimum RTT, not from loss events. Random loss of p reduces the delivery rate by only about a fraction p, so BBR's bandwidth estimate stays near C. Loss-based algorithms instead cut the window on every loss, even when the loss has nothing to do with congestion.
+
+The retransmission counts confirm this. Over a 60 s run at about 46.7 Mbps, BBR sends about 240,000 packets, so random loss alone accounts for about 24, 240, and 2,400 retransmissions at the three loss rates. The measured counts (246, 472, and 2,657) are each about 220–250 above these values. That constant excess is consistent with the queue overflow during BBR's startup phase, which happens regardless of p. Reno shows a similar baseline at p = 0.0001: about 212 retransmissions against about 24 expected from random loss, most likely from slow-start overshoot (E1 shows Reno's slow start reaching about 334 packets, against BDP + B = 166).
+
+E5 shows the main practical advantage of a model-based algorithm. On a path with non-congestion loss (for example, wireless links), BBR keeps the link nearly full, while Reno and CUBIC lose most of their throughput once p reaches 0.1%.
 
 ## E6. Effect of Propagation RTT on Congestion-Control Dynamics
 
