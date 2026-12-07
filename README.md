@@ -24,9 +24,10 @@ TCP Congestion Control Study: Reno vs CUBIC vs BBR
 ## Experimental Environment
 
 The experiments were run inside an Ubuntu 22.04 Mininet virtual machine on an
-Apple Silicon Mac using Multipass. The VM used the Linux 5.15 kernel. Because
-the experiments ran in a virtualized environment, occasional scheduling and
-timer delays can affect individual ping and `ss` timestamps.
+Apple Silicon Mac using Multipass. The VM was allocated 2 virtual CPU cores
+and used Linux kernel 5.15.0-203-generic. Because the experiments ran in a
+virtualized environment, occasional scheduling and timer delays can affect
+individual ping and `ss` timestamps.
 
 ## Validation
 
